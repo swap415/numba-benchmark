@@ -627,6 +627,14 @@ function renderPointInfo(container, item, state) {
     ["Numba", `${fmtMs(point.numba_ns)} ms`],
     ["Numba compile", `${fmtMs(point.compile_ns)} ms`],
   ];
+  if (point.samples) {
+    const samples = point.samples;
+    timingRows.push(
+      ["NumPy batches (ns/call)", samples.numpy_ns.join(", ")],
+      ["Numba batches (ns/call)", samples.numba_ns.join(", ")],
+      ["Input offsets (bytes mod 64)", samples.input_offsets_mod64.join(", ")],
+    );
+  }
   if (state.metric !== "speedup") {
     timingRows.push([`Chart metric (${metric.short})`, metric.format(metric.pick(point))]);
   }

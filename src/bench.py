@@ -48,7 +48,9 @@ def cmd_run(args):
 
     key = env_key(args.os_name, args.python_minor, args.numpy_minor)
     print(f"measuring {key}", file=sys.stderr)
-    rows, skipped, environment = run_benchmarks(numba_version=args.numba_version)
+    rows, skipped, environment = run_benchmarks(
+        numba_version=args.numba_version, layout_seed=args.layout_seed
+    )
 
     timestamp = utcnow()
     document = {
@@ -298,6 +300,7 @@ def report_payload(documents):
                         "numpy_ns": point["numpy_ns"],
                         "numba_ns": point["numba_ns"],
                         "compile_ns": point["compile_ns"],
+                        **({"samples": point["samples"]} if "samples" in point else {}),
                     }
                 )
 
@@ -665,6 +668,7 @@ def main(argv=None):
         "__version__ lost its git metadata (e.g. 0.54.0dev0+9358.g...)",
     )
     run.add_argument("--out", required=True)
+    run.add_argument("--layout-seed", type=int, help="randomize array offsets modulo 64")
     run.set_defaults(func=cmd_run)
 
     merge = subparsers.add_parser("merge", help="combine per-environment artifacts")

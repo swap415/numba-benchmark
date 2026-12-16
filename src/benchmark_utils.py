@@ -10,7 +10,6 @@ Each case is measured in three separate steps:
    keeping the fastest average.
 """
 
-import math
 import os
 import platform
 import sys
@@ -55,21 +54,21 @@ def calibrate(fn, args):
 
 
 def measure(fn, args):
-    """Best average ``fn(*args)`` time in ns over ``REPEATS`` timed batches."""
+    """Return each timed batch's average call time in nanoseconds."""
     fn(*args)
 
     inner = calibrate(fn, args)
-    best_ns = math.inf
+    samples = []
 
     # --- benchmark loop: REPEATS batches of `inner` calls -----------------
     for _ in range(REPEATS):
         started = time.perf_counter_ns()
         for _ in range(inner):
             fn(*args)
-        best_ns = min(best_ns, (time.perf_counter_ns() - started) / inner)
+        samples.append((time.perf_counter_ns() - started) // inner)
     # ----------------------------------------------------------------------
 
-    return int(best_ns)
+    return samples
 
 
 def collect_sysinfo():
@@ -87,7 +86,29 @@ def collect_sysinfo():
     return info
 
 
-def run_benchmarks(numba_version=None):
+def randomized_inputs(args, seed):
+    import random
+    import numpy as np
+
+    rng = random.Random(seed)
+
+    def relocate(x):
+        if not isinstance(x, np.ndarray):
+            return x
+        spans = [(n - 1) * stride for n, stride in zip(x.shape, x.strides)]
+        low = sum(min(0, s) for s in spans)
+        size = sum(map(abs, spans)) + x.itemsize
+        buf = np.empty(size + 63, dtype=np.uint8)
+        offset = rng.randrange(0, 64, x.itemsize)
+        start = -low + (offset - buf.ctypes.data + low) % 64
+        y = np.ndarray(x.shape, x.dtype, buf, start, x.strides)
+        y[...] = x
+        return y
+
+    return tuple(map(relocate, args))
+
+
+def run_benchmarks(numba_version=None, layout_seed=None):
     try:
         import llvmlite
         import numba
@@ -103,14 +124,17 @@ def run_benchmarks(numba_version=None):
         numpy_fn, numba_fn, args = build_case(
             case, np.random.RandomState(seed_for(case.id))
         )
+        if layout_seed is not None:
+            args = randomized_inputs(args, seed_for(case.id) + layout_seed)
 
         # The NumPy reference needs no compilation.
-        numpy_ns = measure(numpy_fn, args)
+        numpy_samples = measure(numpy_fn, args)
 
         # The first Numba call compiles the kernel, timed through Numba's
         # events; measure() then warms it up before the benchmark loop.
         compile_ns, compile_count = measure_compile(numba_fn, args)
-        numba_ns = measure(numba_fn, args)
+        numba_samples = measure(numba_fn, args)
+        numpy_ns, numba_ns = min(numpy_samples), min(numba_samples)
 
         rows.append(
             {
@@ -118,6 +142,13 @@ def run_benchmarks(numba_version=None):
                 "order": case.order,
                 "numpy_ns": numpy_ns,
                 "numba_ns": numba_ns,
+                "samples": {
+                    "numpy_ns": numpy_samples,
+                    "numba_ns": numba_samples,
+                    "input_offsets_mod64": [
+                        x.ctypes.data % 64 for x in args if isinstance(x, np.ndarray)
+                    ],
+                },
                 "compile_ns": compile_ns,
                 "compile_count": compile_count,
                 "speedup": round(numpy_ns / numba_ns, 3),
@@ -142,4 +173,6 @@ def run_benchmarks(numba_version=None):
         "llvmlite": llvmlite.__version__,
         "sysinfo": collect_sysinfo(),
     }
+    if layout_seed is not None:
+        environment["layout_seed"] = layout_seed
     return rows, skipped, environment

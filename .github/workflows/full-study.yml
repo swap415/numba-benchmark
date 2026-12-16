@@ -1,0 +1,62 @@
+name: Full bench.py study
+on:
+  push:
+    branches: [codex/gha-noise]
+    paths: [.github/workflows/full-study.yml]
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.repository == 'swap415/numba-benchmark'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        python: ['3.12', '3.13']
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      NUMBA_NUM_THREADS: '1'
+      PY: ${{ matrix.python }}
+      OS: ${{ matrix.runner == 'ubuntu-24.04-arm' && 'linux-arm' || 'linux' }}
+      NP: ${{ matrix.python == '3.13' && '2.2' || '2.1' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Match the benchmark matrix
+        run: |
+          python -m pip install numba==0.68.0 "numpy==$NP.*" llvmlite==0.50.0 scipy==1.16.3
+          python -m pip freeze > versions.txt
+          lscpu > cpu.txt
+          python src/bench.py cases
+      - name: Run every case in fresh Python processes
+        run: |
+          sha=$(python -c 'import numba; print(numba._version.get_versions()["full-revisionid"])')
+          for round in {0..5}; do
+            modes="native shifted"
+            if (( round % 2 )); then modes="shifted native"; fi
+            for mode in $modes; do
+              flags=()
+              if [[ $mode == shifted ]]; then flags=(--layout-seed "$round"); fi
+              for slot in 0 1; do
+                echo "$mode round $round slot $slot"
+                python src/bench.py run --commit "$sha" --os "$OS" --python "$PY" --numpy "$NP" \
+                  "${flags[@]}" --out "raw/$mode-$round-$slot.json"
+              done
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-${{ matrix.runner }}-${{ matrix.python }}
+          path: |
+            raw/
+            versions.txt
+            cpu.txt

@@ -1,5 +1,6 @@
 """BenchX controls for independent Python workers on GitHub-hosted runners."""
 
+import re
 import sys
 from functools import cache
 from pathlib import Path
@@ -14,7 +15,9 @@ from cases import build_case, iter_cases, seed_for  # noqa: E402
 def prepare(name):
     case = next(c for c in iter_cases() if c.id == name)
     ref, fn, args = build_case(case, np.random.RandomState(seed_for(name)))
-    np.testing.assert_allclose(fn(*args), ref(*args), rtol=1e-10)
+    expected = ref(*args)
+    tol = 1e-4 if np.asarray(expected).dtype.itemsize == 4 else 1e-10
+    np.testing.assert_allclose(fn(*args), expected, rtol=tol, atol=1e-12)
     assert fn.nopython_signatures
     return fn, args
 
@@ -26,8 +29,16 @@ def bench_calls(name, extra, side):
 
 
 bench_calls.params = [
-    ["sum/float64/C", "mean/float64/F", "add/float64/C"],
+    [case.id for case in iter_cases()],
     [0, 1],
     [0, 1],
 ]
 bench_calls.param_names = ["name", "extra", "side"]
+
+
+def shard_filter(index):
+    return "|".join(re.escape(repr(name)) for name in bench_calls.params[0][index::5])
+
+
+if __name__ == "__main__":
+    print(shard_filter(int(sys.argv[1])))

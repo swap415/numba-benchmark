@@ -12,8 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        shard: [0, 1, 2, 3, 4]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       OPENBLAS_NUM_THREADS: '1'
       MKL_NUM_THREADS: '1'
@@ -32,11 +33,12 @@ jobs:
       - name: Compare identical work and one extra call
         run: |
           bx compare src/bx_probe.py --profile variants --vary side --rounds 6 \
+            --filter "$(python src/bx_probe.py ${{ matrix.shard }})" \
             --processes 1 --values 5 --loops 1 --warmups 2 --json > comparison.json
           python - <<'PY'
           import json
           units = json.load(open("comparison.json"))["units"]
-          assert len(units) == 6
+          assert len(units) == 12
           for u in units:
               print(u["workload"], u["verdict"], u.get("effect"), u.get("reason"))
               assert u["details"]["rounds"] == 6 and "effect" in u
@@ -44,7 +46,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: benchx-${{ matrix.runner }}
+          name: benchx-${{ matrix.runner }}-${{ matrix.shard }}
           path: |
             comparison.json
             cpu.txt

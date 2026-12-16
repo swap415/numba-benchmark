@@ -1,0 +1,52 @@
+name: Independent BenchX workers
+on:
+  push:
+    branches: [codex/gha-noise]
+    paths: [src/bx_probe.py, .github/workflows/bx-probe.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.repository == 'swap415/numba-benchmark'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      NUMBA_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: |
+          python -m pip install numba==0.68.0 numpy==2.5.3 llvmlite==0.50.0 scipy==1.18.1 benchx==0.3.0
+          lscpu > cpu.txt
+      - name: Compare identical work and one extra call
+        run: |
+          bx compare src/bx_probe.py --profile variants --vary side --rounds 6 \
+            --processes 1 --values 5 --loops 1 --warmups 2 --json > comparison.json
+          python - <<'PY'
+          import json
+          units = json.load(open("comparison.json"))["units"]
+          assert len(units) == 6
+          for u in units:
+              print(u["workload"], u["verdict"], u.get("effect"), u.get("reason"))
+              assert u["details"]["rounds"] == 6 and "effect" in u
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchx-${{ matrix.runner }}
+          path: |
+            comparison.json
+            cpu.txt
+            store.jsonl
+            results/*/bx.log

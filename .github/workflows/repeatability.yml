@@ -1,8 +1,5 @@
 name: Benchmark repeatability
-on:
-  workflow_dispatch:
-  push:
-    branches: [codex/gha-repeatability]
+on: workflow_dispatch
 permissions:
   contents: read
 

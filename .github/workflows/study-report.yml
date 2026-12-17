@@ -1,0 +1,68 @@
+name: Bench.py comparison report
+on:
+  workflow_call:
+    inputs:
+      run_id:
+        required: true
+        type: string
+  push:
+    branches: [codex/gha-noise]
+    paths: [src/study.py, src/tests/test_study.py, .github/workflows/study-report.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  report:
+    if: github.repository == 'swap415/numba-benchmark'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test the reporting code
+        run: |
+          python -m pip install scipy==1.16.3
+          python -m unittest discover src/tests
+      - name: Get the current study or replay the most recent successful measurement
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          if [[ -z "$RUN_ID" ]]; then
+            RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=$GITHUB_REF_NAME&status=success" \
+              --jq '[.workflow_runs[] | select(.path == ".github/workflows/full-study.yml")][0].id')
+          fi
+          echo "Measurement run $RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          gh run download "$RUN_ID" --pattern 'full-*' --dir inputs
+      - name: Check and combine the environment results
+        run: |
+          for job in inputs/full-*; do
+            python src/bench.py study "$job/raw" --out "studies/${job##*/}.json"
+          done
+          python src/bench.py merge studies --out report/data
+          PYTHONPATH=src python - <<'PY'
+          from bench import load_results
+          from cases import select_cases
+          from env_matrix_constants import ENVIRONMENT_KEYS
+          doc, = load_results("report/data")
+          assert set(doc["measurements"]) == set(ENVIRONMENT_KEYS)
+          for entry in doc["measurements"].values():
+              expected, _ = select_cases(entry["numba_version"])
+              assert [c["id"] for c in entry["cases"]] == [c.id for c in expected]
+              assert entry["rounds"] == 6
+          PY
+      - name: Generate report and comparison
+        run: |
+          sha=$(basename report/data/*.json .json)
+          python src/bench.py compare --results report/data --commit "$sha" > report/compare.md
+          python src/bench.py report --results report/data --out report/index.html
+          python src/bench.py summary --results report/data --out report/summary.md
+          cat report/compare.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-study
+          path: report/

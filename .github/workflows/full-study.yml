@@ -2,9 +2,11 @@ name: Full bench.py study
 on:
   push:
     branches: [codex/gha-noise]
-    paths: [.github/workflows/full-study.yml]
+    paths: [src/benchmark_utils.py, 'src/cases/**']
+  workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   measure:
     if: github.repository == 'swap415/numba-benchmark'
@@ -60,3 +62,8 @@ jobs:
             raw/
             versions.txt
             cpu.txt
+  report:
+    needs: measure
+    uses: ./.github/workflows/study-report.yml
+    with:
+      run_id: ${{ github.run_id }}

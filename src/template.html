@@ -16,6 +16,12 @@
   header { max-width: 1440px; margin: 0 auto 18px; }
   h1 { margin: 0 0 4px; font-size: 26px; letter-spacing: -0.02em; }
   .meta { color: #6b7280; }
+  #study { max-width: 1440px; margin: 0 auto 20px; overflow: auto; }
+  #study select { margin: 0 12px 8px 0; padding: 6px; font: inherit; }
+  #study table { width: 100%; background: white; border-collapse: collapse; white-space: nowrap; }
+  #study td, #study th { padding: 7px 12px; border-bottom: 1px solid #e5e7eb; text-align: right; font-variant-numeric: tabular-nums; }
+  #study tr > :nth-child(-n+2) { text-align: left; }
+  #study .alarm { color: #b45309; font-weight: 600; }
   .hint { color: #9ca3af; font-size: 12px; margin: 4px 0 0; }
   .toolbar {
     max-width: 1440px; margin: 0 auto 18px;
@@ -165,6 +171,7 @@
   <p class="hint">Click a benchmark to expand it. Hover a point for its pinned dependency versions and
     numba -s summary; click a point for the full machine information.</p>
 </header>
+<section id="study" hidden></section>
 <div class="toolbar">
   <input id="search" type="search" placeholder="Filter benchmarks by name" aria-label="Filter benchmarks by name">
   <span id="count" class="hint"></span>
@@ -241,6 +248,66 @@ function metaFor(env, docIndex) {
   const list = DATA.meta && DATA.meta[env];
   if (!list) return null;
   return list[docIndex] || null;
+}
+
+function renderStudies() {
+  const section = document.getElementById("study");
+  const runs = [];
+  for (const env of DATA.envs) {
+    DATA.meta[env].forEach((meta, index) => {
+      if (meta && meta.rounds) runs.push({env, index, meta});
+    });
+  }
+  if (!runs.length) return;
+  section.hidden = false;
+  section.append(el("h2", null, "Repeatability on identical code"));
+  function selector(label, options) {
+    const select = el("select");
+    select.setAttribute("aria-label", label);
+    for (const option of options) select.add(new Option(option));
+    section.append(select);
+    select.onchange = update;
+    return select;
+  }
+  const run = selector("Environment and commit", runs.map(r => r.env + " · " + DATA.labels[r.index]));
+  const metric = selector("Measurement", ["Numba", "NumPy", "Speedup", "Compile"]);
+  const kernel = selector("Case", ["All cases", ...DATA.cases]);
+  const note = el("p", "meta");
+  const table = el("table");
+  section.append(note, table);
+  function update() {
+    const {env, index, meta} = runs[run.selectedIndex];
+    const ids = kernel.selectedIndex ? [kernel.value] : DATA.cases;
+    const points = ids.map(id => DATA.data[env][id][index]).filter(p => p && p.study);
+    note.textContent = meta.rounds + " fresh-process pairs per layout. A flag on identical code is a false alarm. " +
+      "Single pair and paired mean show absolute changes. All cases shows medians. Missing compile events are excluded. Charts below use the first native run.";
+    table.replaceChildren();
+    const header = table.insertRow();
+    for (const title of ["Layout", "Method", "Single pair", "Paired mean", "Decision threshold", "Flags / cases"]) {
+      header.append(el("th", null, title));
+    }
+    function percent(values) {
+      if (!values.length) return "—";
+      values.sort((a, b) => a - b);
+      const mid = Math.floor(values.length / 2);
+      const median = (values[mid] + values[Math.floor((values.length - 1) / 2)]) / 2;
+      return (100 * median).toFixed(3) + "%";
+    }
+    for (const {layout, method} of meta.overview) {
+      const stats = points.map(p => p.study[layout][method][metric.value]).filter(Boolean);
+      const alarms = stats.filter(s => Math.abs(s.effect) > s.threshold).length;
+      const row = table.insertRow();
+      row.insertCell().textContent = layout;
+      row.insertCell().textContent = method;
+      row.insertCell().textContent = percent(stats.map(s => s.single));
+      row.insertCell().textContent = percent(stats.map(s => Math.abs(s.effect)));
+      row.insertCell().textContent = percent(stats.map(s => s.threshold));
+      const flags = row.insertCell();
+      flags.textContent = stats.length ? alarms + " / " + stats.length : "—";
+      if (alarms) flags.className = "alarm";
+    }
+  }
+  update();
 }
 
 function recordFor(meta) {
@@ -965,12 +1032,16 @@ function applySearch() {
   count.textContent = `${visible} shown`;
 }
 
+renderStudies();
 if (!DATA.labels.length) {
   document.getElementById("empty").hidden = false;
   count.textContent = "0 shown";
 }
 
-if (DATA.labels.length) DATA.sections.forEach((section) => {
+if (DATA.labels.length && typeof Chart === "undefined") {
+  report.append(el("p", "empty", "Chart.js could not load. Connect to the internet to display the charts."));
+}
+if (DATA.labels.length && typeof Chart !== "undefined") DATA.sections.forEach((section) => {
   const block = el("div", "section-block");
   const heading = document.createElement("h2");
   heading.className = "section-title";

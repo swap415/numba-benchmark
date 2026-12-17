@@ -3,6 +3,7 @@
 Usage:
     python src/bench.py run --commit SHA --os linux --python 3.13 --numpy 2.2 --out FILE
     python src/bench.py merge DIR --out results/data/
+    python src/bench.py study RAW_DIR --out study.json
     python src/bench.py compare --results results/ --commit SHA
     python src/bench.py report --results results/ --out site/index.html
     python src/bench.py summary --results results/ [--commits SHA[,SHA...]]
@@ -23,6 +24,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import study
 from env_matrix_constants import ENVIRONMENT_KEYS
 
 
@@ -92,8 +94,7 @@ def load_results(directory):
         document = json.loads(path.read_text())
         if "commit" in document and "measurements" in document:
             documents.append(document)
-    documents.sort(key=document_order)
-    return documents
+    return sorted(merge_documents(documents).values(), key=document_order)
 
 
 def merge_documents(documents):
@@ -126,7 +127,7 @@ def merge_documents(documents):
 
 def cmd_merge(args):
     documents = load_results(args.directory)
-    merged = merge_documents(documents)
+    merged = {doc["commit"]: doc for doc in documents}
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -177,7 +178,7 @@ def milliseconds(ns):
 
 
 def percent_change(current, base):
-    return f"{(current - base) / base * 100:+.1f}%"
+    return f"{(current - base) / base * 100:+.2f}%" if base else "n/a"
 
 
 def sort_key(text):
@@ -269,6 +270,9 @@ def report_payload(documents):
                 "llvmlite": entry.get("llvmlite"),
                 "timestamp": entry.get("timestamp"),
             }
+            if "rounds" in entry:
+                meta[key][index]["rounds"] = entry["rounds"]
+                meta[key][index]["overview"] = list(study.overview(entry))
             for case in entry["cases"]:
                 if case["id"] not in cases:
                     cases.append(case["id"])
@@ -300,7 +304,7 @@ def report_payload(documents):
                         "numpy_ns": point["numpy_ns"],
                         "numba_ns": point["numba_ns"],
                         "compile_ns": point["compile_ns"],
-                        **({"samples": point["samples"]} if "samples" in point else {}),
+                        **{k: point[k] for k in ("samples", "study") if k in point},
                     }
                 )
 
@@ -336,32 +340,42 @@ def comparison_markdown(documents, commit, heading_level=3):
     lines = []
     for key in keys:
         entry = document["measurements"][key]
+        cpu = entry.get("sysinfo", {}).get("CPU Name")
         baseline = None
         for previous in reversed(documents[:index]):
-            if key in previous["measurements"]:
+            candidate = previous["measurements"].get(key)
+            if not candidate or previous["commit"] == commit:
+                continue
+            if cpu and candidate.get("sysinfo", {}).get("CPU Name") == cpu:
                 baseline = previous
                 break
 
         lines.append(f"{heading} {key}")
+        if "rounds" in entry:
+            lines.extend(study.markdown(entry))
+        previous_cases = {}
         if baseline is None:
-            lines.append("No earlier result for this environment.\n")
-            continue
-
-        lines.append(f"Baseline: `{baseline['commit'][:10]}`\n")
-        previous_cases = {
-            case["id"]: case for case in baseline["measurements"][key]["cases"]
-        }
-        lines.append("| Case | NumPy ms | Numba ms | Speedup | Numba change |")
-        lines.append("|---|---:|---:|---:|---:|")
+            reason = f"No earlier result for this environment on `{cpu}`." if cpu else "CPU unknown."
+            lines.append(f"{reason} No comparison available.\n")
+        else:
+            lines.append(f"Baseline: `{baseline['commit'][:10]}` on `{cpu}`\n")
+            previous_cases = {
+                case["id"]: case for case in baseline["measurements"][key]["cases"]
+            }
+        lines.append("| Case | NumPy ms | Numba ms | Speedup | Compile ms | Numba change |")
+        lines.append("|---|---:|---:|---:|---:|---:|")
         for case in sorted(
             entry["cases"], key=lambda case: case_key(case["id"], orders)
         ):
             case_id = case["id"]
             old = previous_cases.get(case_id)
-            change = percent_change(case["numba_ns"], old["numba_ns"]) if old else "new"
+            change = "new" if baseline else "—"
+            if old:
+                change = percent_change(case["numba_ns"], old["numba_ns"])
+            compile_ms = milliseconds(case["compile_ns"]) if case["compile_ns"] else "—"
             lines.append(
                 f"| {case_id} | {milliseconds(case['numpy_ns'])} | "
-                f"{milliseconds(case['numba_ns'])} | {case['speedup']:.2f}x | {change} |"
+                f"{milliseconds(case['numba_ns'])} | {case['speedup']:.2f}x | {compile_ms} | {change} |"
             )
         lines.append("")
 
@@ -575,7 +589,7 @@ def summary_markdown(documents, planned=None, artifact_url=""):
         lines.append("")
 
     if selected:
-        lines.append("<details><summary>Changes vs previous commit</summary>")
+        lines.append("<details><summary>Timings, repeatability and changes</summary>")
         lines.append("")
         for document in selected:
             lines.append(f"### {document['commit'][:10]}")
@@ -675,6 +689,11 @@ def main(argv=None):
     merge.add_argument("directory")
     merge.add_argument("--out", required=True)
     merge.set_defaults(func=cmd_merge)
+
+    paired = subparsers.add_parser("study", help="summarize one job's paired runs")
+    paired.add_argument("directory")
+    paired.add_argument("--out", required=True)
+    paired.set_defaults(func=lambda args: write_json(args.out, study.summarize(args.directory)))
 
     compare = subparsers.add_parser(
         "compare", help="compare a commit with the previous one"

@@ -10,6 +10,7 @@ from numba import njit
 config = SimpleNamespace(STUMPY_FASTMATH_FLAGS={"nsz", "arcp", "contract", "afn", "reassoc"})
 
 
+# https://github.com/lmcinnes/umap/blob/d3d169e8054426c60d85a54e610d82dc279a3451/umap/distances.py#L373-L381
 @numba.njit()
 def canberra(x, y):
     result = 0.0
@@ -21,6 +22,7 @@ def canberra(x, y):
     return result
 
 
+# https://github.com/lmcinnes/pynndescent/blob/9f78a91cd19a1cd91c8c0e9526c4a988ebacfd87/pynndescent/sparse.py#L56-L100
 @numba.njit(
     locals={
         "i1": numba.uint16,
@@ -68,6 +70,7 @@ def fast_intersection_size(ar1, ar2):
     return np.int32(result)
 
 
+# https://github.com/stumpy-dev/stumpy/blob/ac95c862ebfed13eef36ef30aa8ee3532462a3f9/stumpy/core.py#L692-L749
 @njit(
     # "f8[:](f8[:], i8, b1[:])",
     fastmath=config.STUMPY_FASTMATH_FLAGS

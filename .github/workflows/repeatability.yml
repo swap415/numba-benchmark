@@ -1,0 +1,53 @@
+name: Benchmark repeatability
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/gha-repeatability]
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        python: ['3.12', '3.13']
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      PY: ${{ matrix.python }}
+      OS: ${{ matrix.runner == 'ubuntu-24.04-arm' && 'linux-arm' || 'linux' }}
+      NP: ${{ matrix.python == '3.13' && '2.2.6' || '2.1.3' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install numba==0.68.0 "numpy==$NP" llvmlite==0.50.0 scipy==1.16.3
+      - run: |
+          sha=$(python -c 'import numba; print(numba._version.get_versions()["full-revisionid"])')
+          sh scripts/measure.sh raw --commit "$sha" --os "$OS" --python "$PY" --numpy "${NP%.*}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pairs-${{ matrix.runner }}-${{ matrix.python }}
+          path: raw/*.json
+          if-no-files-found: error
+
+  summary:
+    needs: measure
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pairs-*
+          path: inputs
+      - shell: bash
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/repeat.py inputs/pairs-* | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
